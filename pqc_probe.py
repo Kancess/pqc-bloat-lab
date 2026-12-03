@@ -19,6 +19,21 @@ from typing import Iterable
 
 __version__ = "0.1.0"
 
+ENCODING_UTF8 = "utf-8"
+ENCODING_ASCII = "ascii"
+HTTP_PREFIX = "http://"
+HTTPS_PREFIX = "https://"
+HTTP_METHOD_GET = "GET"
+HEADER_AUTHORIZATION = "Authorization"
+HEADER_USER_AGENT = "User-Agent"
+BEARER_PREFIX = "Bearer "
+JWT_TYPE = "JWT"
+STATUS_ERROR = "ERR"
+DETAIL_OK = "OK"
+LABEL_PASS = "PASS"
+LABEL_FAIL = "FAIL"
+TOO_LARGE_MARKER = "too large"
+
 
 @dataclass(frozen=True)
 class AlgorithmSpec:
@@ -53,7 +68,7 @@ DEFAULT_ALGORITHMS: tuple[AlgorithmSpec, ...] = (
 
 def b64url_encode(data: bytes) -> str:
     """Encode bytes using unpadded URL-safe Base64."""
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode(ENCODING_ASCII)
 
 
 class JwtBuilder:
@@ -72,11 +87,11 @@ class JwtBuilder:
 
     @staticmethod
     def _compact_json(obj: dict) -> bytes:
-        return json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        return json.dumps(obj, separators=(",", ":")).encode(ENCODING_UTF8)
 
     def build(self, spec: AlgorithmSpec) -> str:
         """Return a simulated `<header>.<payload>.<signature>` JWT string."""
-        header = b64url_encode(self._compact_json({"alg": spec.name, "typ": "JWT"}))
+        header = b64url_encode(self._compact_json({"alg": spec.name, "typ": JWT_TYPE}))
         payload = b64url_encode(self._compact_json(self._claims))
         signature = b64url_encode(b"A" * spec.sig_bytes)
         return f"{header}.{payload}.{signature}"
@@ -93,8 +108,8 @@ class HeaderProbe:
         ignore_auth_errors: bool = True,
         builder: JwtBuilder | None = None,
     ) -> None:
-        if not url.startswith(("http://", "https://")):
-            raise ValueError("url must start with http:// or https://")
+        if not url.startswith((HTTP_PREFIX, HTTPS_PREFIX)):
+            raise ValueError(f"url must start with {HTTP_PREFIX} or {HTTPS_PREFIX}")
         self.url = url
         self.timeout = timeout
         self.ssl_ctx = ssl_ctx
@@ -103,14 +118,14 @@ class HeaderProbe:
 
     def probe_one(self, spec: AlgorithmSpec) -> ProbeResult:
         """Send a single GET request with a simulated JWT for `spec`."""
-        auth_header = f"Bearer {self.builder.build(spec)}"
+        auth_header = f"{BEARER_PREFIX}{self.builder.build(spec)}"
         req = urllib.request.Request(
             self.url,
             headers={
-                "Authorization": auth_header,
-                "User-Agent": f"pqc-bloat-probe/{__version__}",
+                HEADER_AUTHORIZATION: auth_header,
+                HEADER_USER_AGENT: f"pqc-bloat-probe/{__version__}",
             },
-            method="GET",
+            method=HTTP_METHOD_GET,
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout, context=self.ssl_ctx) as resp:
@@ -120,7 +135,7 @@ class HeaderProbe:
                     header_bytes=len(auth_header),
                     status=resp.status,
                     ok=200 <= resp.status < 400,
-                    detail="OK",
+                    detail=DETAIL_OK,
                 )
         except urllib.error.HTTPError as err:
             return self._handle_http_error(err, spec, len(auth_header))
@@ -129,7 +144,7 @@ class HeaderProbe:
                 alg=spec.name,
                 sig_bytes=spec.sig_bytes,
                 header_bytes=len(auth_header),
-                status="ERR",
+                status=STATUS_ERROR,
                 ok=False,
                 detail=str(err),
             )
@@ -139,8 +154,8 @@ class HeaderProbe:
     ) -> ProbeResult:
         body_snippet = ""
         try:
-            raw = err.read(256).decode("utf-8", errors="ignore").strip()
-            if "too large" in raw.lower():
+            raw = err.read(256).decode(ENCODING_UTF8, errors="ignore").strip()
+            if TOO_LARGE_MARKER in raw.lower():
                 body_snippet = " (Header/Request Too Large)"
         except Exception:
             pass
@@ -178,7 +193,7 @@ class ResultFormatter:
             "-" * 74,
         ]
         for res in results:
-            mark = "PASS" if res.ok else "FAIL"
+            mark = LABEL_PASS if res.ok else LABEL_FAIL
             lines.append(
                 f"{res.alg:<14} {res.sig_bytes:>10} {res.header_bytes:>13} "
                 f"{str(res.status):>8}  {mark} ({res.detail})"
