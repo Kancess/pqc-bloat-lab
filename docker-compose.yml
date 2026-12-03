@@ -1,0 +1,17 @@
+services:
+  api:
+    image: python:3.12-slim
+    init: true
+    working_dir: /app
+    volumes:
+      - ./app.py:/app/app.py:ro
+    command: ["python", "-u", "app.py"]
+
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
